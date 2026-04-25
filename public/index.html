@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NanoMesh — Agent Payment Dashboard</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:system-ui,sans-serif;background:#0f0f0f;color:#e0e0e0;padding:24px;max-width:900px;margin:0 auto}
+    h1{font-size:22px;font-weight:500;margin-bottom:4px}
+    .subtitle{color:#888;font-size:14px;margin-bottom:24px}
+    .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:24px}
+    .stat{background:#1a1a1a;border:1px solid #2a2a2a;border-radius:10px;padding:14px}
+    .stat-label{font-size:11px;color:#666;letter-spacing:.05em;margin-bottom:6px}
+    .stat-value{font-size:22px;font-weight:500;font-family:monospace}
+    .stat-value.usdc{color:#4ade80}
+    textarea{width:100%;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:8px;color:#e0e0e0;padding:12px;font-size:14px;resize:vertical;min-height:80px;margin-bottom:10px;font-family:inherit}
+    button{background:#4ade80;color:#000;border:none;border-radius:8px;padding:10px 24px;font-size:14px;font-weight:500;cursor:pointer}
+    button:disabled{background:#333;color:#666;cursor:not-allowed}
+    .log{background:#1a1a1a;border:1px solid #2a2a2a;border-radius:10px;padding:16px;margin-top:20px;max-height:400px;overflow-y:auto;font-family:monospace;font-size:12px}
+    .log-entry{padding:4px 0;border-bottom:1px solid #222;color:#aaa}
+    .log-entry.pay{color:#4ade80}
+    .log-entry.err{color:#f87171}
+    .agents{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:20px}
+    .agent-card{background:#1a1a1a;border:1px solid #2a2a2a;border-radius:10px;padding:14px}
+    .agent-name{font-weight:500;margin-bottom:8px;text-transform:capitalize}
+    .agent-stat{font-size:12px;color:#888;margin:2px 0}
+    .agent-earn{color:#4ade80;font-family:monospace;font-size:13px}
+    section h2{font-size:14px;font-weight:500;color:#888;margin:20px 0 10px;text-transform:uppercase;letter-spacing:.05em}
+  </style>
+</head>
+<body>
+  <h1>NanoMesh</h1>
+  <p class="subtitle">Agent-to-agent USDC nanopayments on Arc · powered by Gemini + Featherless AI</p>
+
+  <div class="stats">
+    <div class="stat"><div class="stat-label">USDC PAID</div><div class="stat-value usdc" id="total-usdc">$0.000000</div></div>
+    <div class="stat"><div class="stat-label">TOKENS METERED</div><div class="stat-value" id="total-tokens">0</div></div>
+    <div class="stat"><div class="stat-label">TASKS COMPLETED</div><div class="stat-value" id="total-tasks">0</div></div>
+    <div class="stat"><div class="stat-label">TXS ON ARC</div><div class="stat-value" id="total-txs">0</div></div>
+  </div>
+
+  <section>
+    <h2>Submit Task</h2>
+    <textarea id="task-input" placeholder="e.g. Build a real-time pricing API for AI agent services"></textarea>
+    <button id="submit-btn" onclick="submitTask()">Run NanoMesh ▶</button>
+  </section>
+
+  <section>
+    <h2>Agent Wallets</h2>
+    <div class="agents" id="agents-grid">
+      <div class="agent-card"><div class="agent-name">Research</div><div class="agent-stat">Featherless AI</div><div class="agent-earn" id="ag-research">$0.000000</div></div>
+      <div class="agent-card"><div class="agent-name">Code</div><div class="agent-stat">Featherless AI</div><div class="agent-earn" id="ag-code">$0.000000</div></div>
+      <div class="agent-card"><div class="agent-name">Summary</div><div class="agent-stat">Featherless AI</div><div class="agent-earn" id="ag-summary">$0.000000</div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Live Payment Log</h2>
+    <div class="log" id="log"><div class="log-entry">Waiting for tasks...</div></div>
+  </section>
+
+  <script>
+    const socket = io();
+    let totalUsdc=0, totalTokens=0, totalTasks=0, totalTxs=0;
+    const agentEarnings = { research:0, code:0, summary:0 };
+
+    function log(msg, type='') {
+      const el = document.getElementById('log');
+      const entry = document.createElement('div');
+      entry.className = 'log-entry' + (type ? ' '+type : '');
+      entry.textContent = new Date().toLocaleTimeString() + '  ' + msg;
+      el.prepend(entry);
+    }
+
+    socket.on('task:progress', (e) => {
+      if (e.stage === 'decomposing') log(`[${e.taskId}] Gemini decomposing task...`);
+      if (e.stage === 'subtasks') log(`[${e.taskId}] 3 subtasks generated → research / code / summary`);
+      if (e.stage === 'balance_check') log(`[${e.taskId}] Orchestrator balance: $${e.balance.toFixed(4)} USDC`);
+      if (e.stage === 'agent_complete') {
+        const tokens = e.result.usage.completionTokens;
+        const pay = e.result.payment.totalPayment;
+        totalTokens += tokens;
+        agentEarnings[e.type] = (agentEarnings[e.type]||0) + pay;
+        document.getElementById('total-tokens').textContent = totalTokens;
+        document.getElementById('ag-'+e.type).textContent = '$'+agentEarnings[e.type].toFixed(6);
+        log(`[${e.type}] ${tokens} tokens → $${pay.toFixed(6)} USDC queued`);
+      }
+      if (e.stage === 'paying') log(`Firing ${e.payments.length} nanopayments on Arc...`, 'pay');
+      if (e.stage === 'done') {
+        totalUsdc += e.totalUsdc;
+        totalTasks++;
+        totalTxs += 3;
+        document.getElementById('total-usdc').textContent = '$'+totalUsdc.toFixed(6);
+        document.getElementById('total-tasks').textContent = totalTasks;
+        document.getElementById('total-txs').textContent = totalTxs;
+        log(`✓ Task complete — $${e.totalUsdc.toFixed(6)} USDC settled on Arc`, 'pay');
+        document.getElementById('submit-btn').disabled = false;
+        document.getElementById('submit-btn').textContent = 'Run NanoMesh ▶';
+      }
+    });
+
+    async function submitTask() {
+      const task = document.getElementById('task-input').value.trim();
+      if (!task) return;
+      document.getElementById('submit-btn').disabled = true;
+      document.getElementById('submit-btn').textContent = 'Running...';
+      log('Submitting: ' + task.slice(0, 60) + (task.length > 60 ? '…' : ''));
+      try {
+        await fetch('/api/task', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ task }),
+        });
+      } catch (err) {
+        log('Error: ' + err.message, 'err');
+        document.getElementById('submit-btn').disabled = false;
+      }
+    }
+  </script>
+</body>
+</html>
